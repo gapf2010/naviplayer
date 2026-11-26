@@ -389,18 +389,37 @@ void SettingsDialog::testConnection()
 
 void SettingsDialog::accept()
 {
-    const QString source = selectedSource();
+    QString source = selectedSource();
     const QStringList folders = folderList();
+    const bool serverTyped =
+        !m_url->text().trimmed().isEmpty() || !m_user->text().trimmed().isEmpty() || !m_pass->text().isEmpty();
 
     if (source == QLatin1String("local") && folders.isEmpty()) {
-        m_tabs->setCurrentIndex(0);
-        m_localStatus->setText(tr("Add at least one music folder."));
-        return;
+        if (serverTyped) {
+            // Typical first start: the server was filled in, but the source was
+            // left at its default (music folders).
+            const auto answer = QMessageBox::question(
+                this, tr("No music folders"),
+                tr("You haven't added any music folders, but you entered a Navidrome server.\n\n"
+                   "Play albums from your Navidrome server instead?"));
+            if (answer != QMessageBox::Yes) {
+                m_tabs->setCurrentIndex(0);
+                return;
+            }
+            m_srcNavidrome->setChecked(true);
+            source = QStringLiteral("navidrome");
+        } else {
+            m_tabs->setCurrentIndex(0);
+            m_localStatus->setText(tr("Add at least one music folder."));
+            QMessageBox::information(
+                this, tr("Nothing to play yet"),
+                tr("Add a music folder with \"Add folder…\" on the Music tab, or enter your server "
+                   "on the Navidrome tab and choose \"My Navidrome server\" under \"Play albums from\"."));
+            return;
+        }
     }
 
     // The server is needed when it's the only source, or when "Both" has no folders.
-    const bool serverTyped =
-        !m_url->text().trimmed().isEmpty() || !m_user->text().trimmed().isEmpty() || !m_pass->text().isEmpty();
     const bool serverNeeded = source == QLatin1String("navidrome")
                               || (source == QLatin1String("both") && folders.isEmpty());
 
@@ -409,6 +428,7 @@ void SettingsDialog::accept()
     if (serverTyped || serverNeeded) {
         if (!credentialsFromForm(cred)) {
             m_tabs->setCurrentIndex(1);
+            QMessageBox::warning(this, tr("Navidrome server"), m_testResult->text());
             return;
         }
     } // else: all fields empty, so no server (an existing login is removed)
