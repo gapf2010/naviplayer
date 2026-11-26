@@ -1,0 +1,9 @@
+/home/gpulido/Projects/naviplayer/build-user/CMakeFiles/naviplayer.dir
+/home/gpulido/Projects/naviplayer/build-user/CMakeFiles/edit_cache.dir
+/home/gpulido/Projects/naviplayer/build-user/CMakeFiles/rebuild_cache.dir
+/home/gpulido/Projects/naviplayer/build-user/CMakeFiles/list_install_components.dir
+/home/gpulido/Projects/naviplayer/build-user/CMakeFiles/install.dir
+/home/gpulido/Projects/naviplayer/build-user/CMakeFiles/install/local.dir
+/home/gpulido/Projects/naviplayer/build-user/CMakeFiles/install/strip.dir
+/home/gpulido/Projects/naviplayer/build-user/CMakeFiles/naviplayer_autogen_timestamp_deps.dir
+/home/gpulido/Projects/naviplayer/build-user/CMakeFiles/naviplayer_autogen.dir

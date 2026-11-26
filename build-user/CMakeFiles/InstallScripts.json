@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"/home/gpulido/Projects/naviplayer/build-user/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

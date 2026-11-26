@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Navidrome Player
+GenericName=Music Player
+Comment=Plays random full albums from your Navidrome server
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/naviplayer
+Icon=naviplayer
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupNotify=false

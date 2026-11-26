@@ -1,0 +1,3 @@
+/home/gpulido/.local/bin/naviplayer
+/home/gpulido/.local/share/applications/naviplayer.desktop
+/home/gpulido/.local/share/icons/hicolor/scalable/apps/naviplayer.svg

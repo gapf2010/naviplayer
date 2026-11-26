@@ -1,0 +1,205 @@
+# Navidrome Player
+
+A small desktop client for Navidrome that only does one thing: plays random
+**full albums**, each in track order, never repeating an album until every album
+on the server has been played. It remembers exactly where it was, so closing it
+(or rebooting) and reopening it carries on from the same album, track and position.
+
+Written in C++ with Qt 6.8+. Runs on Linux (KDE, GNOME, Xfce, Hyprland, Sway…)
+and Windows.
+
+## Build dependencies
+
+| System | Command |
+|---|---|
+| Arch / Omarchy | `sudo pacman -S --needed base-devel cmake qt6-base qt6-multimedia qt6-multimedia-ffmpeg` |
+| Fedora 41+ | `sudo dnf install cmake gcc-c++ qt6-qtbase-devel qt6-qtmultimedia-devel` |
+| Debian 13 / Ubuntu 26.04+ | `sudo apt install build-essential cmake qt6-base-dev qt6-multimedia-dev` |
+| openSUSE Leap 16 / Tumbleweed | `sudo zypper install cmake gcc-c++ qt6-base-devel qt6-multimedia-devel` |
+
+Qt Multimedia plays audio through a backend plugin (FFmpeg is the default). If the
+app runs but you hear nothing and the status bar shows playback errors, install
+your distribution's Qt Multimedia FFmpeg plugin package. On Arch that's
+`qt6-multimedia-ffmpeg`, listed above.
+
+## Build and run (Linux)
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+./build/naviplayer
+```
+
+Install system-wide (adds the menu entry and icon):
+
+```bash
+sudo cmake --install build
+```
+
+### Install for your user only (`~/.local`)
+
+No root needed. Use a separate build folder so it doesn't mix with a system-wide build:
+
+```bash
+cmake -B build-user -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/.local"
+cmake --build build-user -j
+cmake --install build-user
+```
+
+This installs:
+
+* the program to `~/.local/bin/naviplayer`
+* the menu entry to `~/.local/share/applications/naviplayer.desktop`
+* the icon to `~/.local/share/icons/hicolor/scalable/apps/naviplayer.svg`
+
+The menu entry points at the full path of the program, so it works even if
+`~/.local/bin` isn't in your `PATH`. If the app doesn't show up in the launcher straight
+away, log out and back in. To start it from a terminal by name, `~/.local/bin` needs to
+be in your `PATH`. Fedora sets that up by default; elsewhere add
+`export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc`.
+
+To uninstall, remove the files the install step recorded:
+
+```bash
+xargs rm -v < build-user/install_manifest.txt
+```
+
+Your settings and play position (see "Where things are kept") are not removed.
+
+## Build on Windows
+
+1. Install Qt 6.8 or newer with the online installer, choosing the MSVC kit and the
+   **Qt Multimedia** module. Also install Visual Studio 2022 (Desktop C++ workload).
+2. In a "x64 Native Tools" command prompt:
+   ```bat
+   cmake -B build -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64
+   cmake --build build --config Release
+   C:\Qt\6.8.3\msvc2022_64\bin\windeployqt.exe build\Release\naviplayer.exe
+   ```
+   `windeployqt` copies the Qt DLLs and plugins next to the .exe, so the
+   `build\Release` folder can be zipped and copied to another PC.
+
+## Building packages
+
+Before publishing packages, set your name, email and license in `naviplayer.spec`,
+`debian/control`, `debian/changelog`, `debian/copyright` and `packaging/arch/PKGBUILD`
+(they currently say "Your Name" and MIT). When you release a new version, bump it in
+`CMakeLists.txt`, `naviplayer.spec` (plus a `%changelog` entry), `debian/changelog`
+and `pkgver` in `packaging/arch/PKGBUILD`.
+
+### Arch Linux / Omarchy
+
+```bash
+sudo pacman -S --needed base-devel cmake qt6-base qt6-multimedia qt6-multimedia-ffmpeg
+
+cd naviplayer   # the project folder
+mkdir -p /tmp/naviplayer-pkg
+cp packaging/arch/PKGBUILD /tmp/naviplayer-pkg/
+tar --exclude=./build --exclude=./.git --transform 's,^\.,naviplayer-0.1.0,' \
+    -czf /tmp/naviplayer-pkg/naviplayer-0.1.0.tar.gz .
+cd /tmp/naviplayer-pkg
+makepkg -si
+```
+
+`makepkg -si` builds the package, installs any missing dependencies (`-s`) and then
+installs the package itself (`-i`). The package file,
+`naviplayer-0.1.0-1-x86_64.pkg.tar.zst`, stays in `/tmp/naviplayer-pkg`. You can
+install it on another Arch machine with `sudo pacman -U naviplayer-0.1.0-1-x86_64.pkg.tar.zst`,
+and remove it with `sudo pacman -R naviplayer`.
+
+Building in a separate folder keeps makepkg's `src/` and `pkg/` working folders out of
+the project.
+
+### RPM (Fedora 41+)
+
+```bash
+sudo dnf install rpm-build cmake gcc-c++ qt6-qtbase-devel qt6-qtmultimedia-devel desktop-file-utils
+
+cd naviplayer   # the project folder
+tar --exclude=./build --exclude=./.git --transform 's,^\.,naviplayer-0.1.0,' \
+    -czf ../naviplayer-0.1.0.tar.gz .
+rpmbuild -ta ../naviplayer-0.1.0.tar.gz
+```
+
+`rpmbuild -ta` reads `naviplayer.spec` from inside the tarball. The package ends up in
+`~/rpmbuild/RPMS/x86_64/`. Install it with:
+
+```bash
+sudo dnf install ~/rpmbuild/RPMS/x86_64/naviplayer-0.1.0-1.*.x86_64.rpm
+```
+
+The spec uses Fedora's package names. On openSUSE the build dependencies are
+called `qt6-base-devel` and `qt6-multimedia-devel` instead.
+
+### DEB (Debian 13+, Ubuntu 26.04+)
+
+On a Debian or Ubuntu machine:
+
+```bash
+sudo apt install build-essential debhelper cmake libgl-dev qt6-base-dev qt6-multimedia-dev
+
+cd naviplayer   # the project folder
+dpkg-buildpackage -us -uc -b
+sudo apt install ../naviplayer_0.1.0_amd64.deb
+```
+
+The `.deb` is written to the folder *above* the project folder. `-us -uc` skips
+signing, and `-b` builds only the binary package.
+
+To build the `.deb` from Fedora (or any machine with Podman), use a Debian container.
+The project is copied inside the container, so your folder only receives the finished
+`.deb`:
+
+```bash
+cd naviplayer
+podman run --rm -v "$PWD":/src:Z debian:trixie bash -c '
+  apt-get update &&
+  apt-get install -y --no-install-recommends build-essential debhelper cmake libgl-dev qt6-base-dev qt6-multimedia-dev &&
+  cp -r /src /tmp/naviplayer && cd /tmp/naviplayer && rm -rf build &&
+  dpkg-buildpackage -us -uc -b &&
+  cp /tmp/naviplayer_*.deb /src/'
+```
+
+Use `ubuntu:26.04` instead of `debian:trixie` for an Ubuntu package. Docker works the
+same way: replace `podman` with `docker` and drop the `:Z`.
+
+## First run
+
+The settings dialog opens automatically. Enter the server address (for example
+`https://music.example.com`), your username and password, press **Test connection**,
+then **Save**. The app reads the album list and starts the first album.
+
+## Where things are kept
+
+| What | Linux | Windows |
+|---|---|---|
+| Settings and login token | `~/.config/naviplayer/naviplayer.conf` | Registry, `HKCU\Software\naviplayer` |
+| Play order and position | `~/.local/share/naviplayer/naviplayer/state.json` | `%APPDATA%\naviplayer\naviplayer\state.json` |
+| Current album cover | `~/.cache/naviplayer/naviplayer/` | `%LOCALAPPDATA%\naviplayer\naviplayer\cache\` |
+
+The password is never stored. The app keeps the Subsonic login token
+(`md5(password + salt)`) instead, in a file only your user can read.
+Deleting `state.json` starts a fresh shuffle.
+
+## Controls
+
+* **Window:** previous track, play/pause, next track, next album, seek bar, volume.
+  Double-click a track to jump to it. "Previous" restarts the current track if it has
+  played for more than 3 seconds (and always on the album's first track); press it
+  again to go back a track. It never goes back to the previous album.
+  Shortcuts: Space (play/pause), Ctrl+← (previous track), Ctrl+→ (next track),
+  Ctrl+Shift+→ (next album), Ctrl+, (settings), Ctrl+Q (quit).
+* **Tray icon:** left-click shows or hides the window, middle-click plays/pauses
+  (can be turned off), right-click opens the menu.
+* **Linux media controls (MPRIS):** the GNOME top bar, KDE's media widget, `playerctl`
+  and the keyboard's media keys all work. On GNOME without the AppIndicator
+  extension there's no tray icon, but these controls still work, and closing the
+  window minimizes it instead of hiding it.
+
+## How the album rotation works
+
+The app fetches every album id from the server and shuffles them into a "deck".
+Albums are drawn from the top. A skipped album counts as played. When the deck runs
+out, a new round starts with a fresh shuffle. The album list is re-read at startup
+and every 6 hours: new albums are slipped into random positions in the unplayed part
+of the deck, and deleted ones are dropped.
