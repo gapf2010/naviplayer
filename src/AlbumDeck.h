@@ -24,6 +24,7 @@ public:
     int total() const { return int(m_all.size()); }
     int played() const { return int(m_all.size() - m_remaining.size()); }
     int round() const { return m_round; }
+    QStringList allIds() const { return m_all; }
 
     QJsonObject toJson() const;
     void fromJson(const QJsonObject &o);

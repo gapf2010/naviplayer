@@ -38,7 +38,7 @@ public:
     static QString normalizeUrl(const QString &url);
 
     void ping(std::function<void(const ApiError &, const QString &serverInfo)> cb);
-    void fetchAllAlbumIds(std::function<void(const ApiError &, const QStringList &)> cb);
+    void fetchAllAlbums(std::function<void(const ApiError &, const QList<AlbumRef> &)> cb);
     void fetchAlbum(const QString &id, std::function<void(const ApiError &, const Album &)> cb);
     void fetchCover(const QString &coverId, int size, std::function<void(const QImage &)> cb);
     void scrobble(const QString &songId, bool submission);
@@ -46,11 +46,11 @@ public:
 
 private:
     using JsonCb = std::function<void(const ApiError &, const QJsonObject &)>;
-    using IdsCb = std::function<void(const ApiError &, const QStringList &)>;
+    using AlbumsCb = std::function<void(const ApiError &, const QList<AlbumRef> &)>;
 
     QUrl buildUrl(const QString &endpoint, QUrlQuery query = QUrlQuery()) const;
     void getJson(const QUrl &url, JsonCb cb);
-    void fetchAlbumPage(std::shared_ptr<QStringList> acc, int offset, IdsCb cb);
+    void fetchAlbumPage(std::shared_ptr<QList<AlbumRef>> acc, int offset, AlbumsCb cb);
 
     QNetworkAccessManager m_nam;
     Credentials m_cred;

@@ -11,6 +11,7 @@ struct Song {
     QString id;
     QString title;
     QString artist;
+    QString path;      // local file; empty for Navidrome songs
     int durationSec = 0;
     int track = 0;
     int disc = 0;
@@ -21,22 +22,24 @@ struct Album {
     QString name;
     QString artist;
     QString coverArt;
+    QString folder;    // local albums: the folder the files are in
     int year = 0;
     QList<Song> songs;
 
     bool isValid() const { return !id.isEmpty(); }
+    bool isLocal() const { return id.startsWith(QLatin1String("local:")); }
 
     // Uses the same keys as the Subsonic API, so fromJson() reads both
     // an API "album" object and our own saved copy.
     QJsonObject toJson() const
     {
         QJsonObject o{{"id", id}, {"name", name}, {"artist", artist},
-                      {"year", year}, {"coverArt", coverArt}};
+                      {"year", year}, {"coverArt", coverArt}, {"folder", folder}};
         QJsonArray arr;
         for (const Song &s : songs) {
             arr.append(QJsonObject{{"id", s.id}, {"title", s.title}, {"artist", s.artist},
                                    {"duration", s.durationSec}, {"track", s.track},
-                                   {"discNumber", s.disc}});
+                                   {"discNumber", s.disc}, {"path", s.path}});
         }
         o.insert("song", arr);
         return o;
@@ -50,6 +53,7 @@ struct Album {
         a.artist = o.value("artist").toString();
         a.year = o.value("year").toInt();
         a.coverArt = o.value("coverArt").toString();
+        a.folder = o.value("folder").toString();
         const QJsonArray arr = o.value("song").toArray();
         for (const QJsonValue &v : arr) {
             const QJsonObject s = v.toObject();
@@ -60,6 +64,7 @@ struct Album {
             song.durationSec = s.value("duration").toInt();
             song.track = s.value("track").toInt();
             song.disc = s.value("discNumber").toInt();
+            song.path = s.value("path").toString();
             if (!song.id.isEmpty())
                 a.songs.append(song);
         }
@@ -71,6 +76,13 @@ struct Album {
         });
         return a;
     }
+};
+
+// A Navidrome album as listed by getAlbumList2: enough to spot duplicates.
+struct AlbumRef {
+    QString id;
+    QString name;
+    QString artist;
 };
 
 struct ApiError {

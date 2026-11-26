@@ -1,9 +1,10 @@
 # Navidrome Player
 
-A small desktop client for Navidrome that only does one thing: plays random
-**full albums**, each in track order, never repeating an album until every album
-on the server has been played. It remembers exactly where it was, so closing it
-(or rebooting) and reopening it carries on from the same album, track and position.
+A small music player that only does one thing: plays random **full albums**, each
+in track order, never repeating an album until every album has been played. Albums
+come from your local music folders (MP3, FLAC, Ogg Vorbis and Opus), from a Navidrome
+server, or from both. It remembers exactly where it was, so closing it (or rebooting)
+and reopening it carries on from the same album, track and position.
 
 Written in C++ with Qt 6.8+. Runs on Linux (KDE, GNOME, Xfce, Hyprland, Sway…)
 and Windows.
@@ -12,10 +13,13 @@ and Windows.
 
 | System | Command |
 |---|---|
-| Arch / Omarchy | `sudo pacman -S --needed base-devel cmake qt6-base qt6-multimedia qt6-multimedia-ffmpeg` |
-| Fedora 41+ | `sudo dnf install cmake gcc-c++ qt6-qtbase-devel qt6-qtmultimedia-devel` |
-| Debian 13 / Ubuntu 26.04+ | `sudo apt install build-essential cmake qt6-base-dev qt6-multimedia-dev` |
-| openSUSE Leap 16 / Tumbleweed | `sudo zypper install cmake gcc-c++ qt6-base-devel qt6-multimedia-devel` |
+| Arch / Omarchy | `sudo pacman -S --needed base-devel cmake qt6-base qt6-multimedia qt6-multimedia-ffmpeg taglib` |
+| Fedora 41+ | `sudo dnf install cmake gcc-c++ qt6-qtbase-devel qt6-qtmultimedia-devel taglib-devel` |
+| Debian 13 / Ubuntu 26.04+ | `sudo apt install build-essential cmake pkgconf qt6-base-dev qt6-multimedia-dev libtag-dev` |
+| openSUSE Leap 16 / Tumbleweed | `sudo zypper install cmake gcc-c++ qt6-base-devel qt6-multimedia-devel taglib-devel` |
+
+TagLib 2.0 or newer is needed (it reads the tags of local files); all the releases above
+ship it.
 
 Qt Multimedia plays audio through a backend plugin (FFmpeg is the default). If the
 app runs but you hear nothing and the status bar shows playback errors, install
@@ -70,14 +74,17 @@ Your settings and play position (see "Where things are kept") are not removed.
 
 1. Install Qt 6.8 or newer with the online installer, choosing the MSVC kit and the
    **Qt Multimedia** module. Also install Visual Studio 2022 (Desktop C++ workload).
-2. In a "x64 Native Tools" command prompt:
+2. Install TagLib with [vcpkg](https://vcpkg.io): `vcpkg install taglib:x64-windows`.
+3. In a "x64 Native Tools" command prompt:
    ```bat
-   cmake -B build -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64
+   cmake -B build -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64 ^
+         -DCMAKE_TOOLCHAIN_FILE=C:\vcpkg\scripts\buildsystems\vcpkg.cmake
    cmake --build build --config Release
    C:\Qt\6.8.3\msvc2022_64\bin\windeployqt.exe build\Release\naviplayer.exe
    ```
-   `windeployqt` copies the Qt DLLs and plugins next to the .exe, so the
-   `build\Release` folder can be zipped and copied to another PC.
+   `windeployqt` copies the Qt DLLs and plugins next to the .exe (vcpkg copies
+   TagLib's DLL there too), so the `build\Release` folder can be zipped and copied
+   to another PC.
 
 ## Building packages
 
@@ -90,7 +97,7 @@ and `pkgver` in `packaging/arch/PKGBUILD`.
 ### Arch Linux / Omarchy
 
 ```bash
-sudo pacman -S --needed base-devel cmake qt6-base qt6-multimedia qt6-multimedia-ffmpeg
+sudo pacman -S --needed base-devel cmake qt6-base qt6-multimedia qt6-multimedia-ffmpeg taglib
 
 cd naviplayer   # the project folder
 mkdir -p /tmp/naviplayer-pkg
@@ -113,7 +120,7 @@ the project.
 ### RPM (Fedora 41+)
 
 ```bash
-sudo dnf install rpm-build cmake gcc-c++ qt6-qtbase-devel qt6-qtmultimedia-devel desktop-file-utils
+sudo dnf install rpm-build cmake gcc-c++ qt6-qtbase-devel qt6-qtmultimedia-devel taglib-devel desktop-file-utils
 
 cd naviplayer   # the project folder
 tar --exclude=./build --exclude=./.git --transform 's,^\.,naviplayer-0.1.0,' \
@@ -129,14 +136,14 @@ sudo dnf install ~/rpmbuild/RPMS/x86_64/naviplayer-0.1.0-1.*.x86_64.rpm
 ```
 
 The spec uses Fedora's package names. On openSUSE the build dependencies are
-called `qt6-base-devel` and `qt6-multimedia-devel` instead.
+called `qt6-base-devel`, `qt6-multimedia-devel` and `taglib-devel` instead.
 
 ### DEB (Debian 13+, Ubuntu 26.04+)
 
 On a Debian or Ubuntu machine:
 
 ```bash
-sudo apt install build-essential debhelper cmake libgl-dev qt6-base-dev qt6-multimedia-dev
+sudo apt install build-essential debhelper cmake pkgconf libgl-dev qt6-base-dev qt6-multimedia-dev libtag-dev
 
 cd naviplayer   # the project folder
 dpkg-buildpackage -us -uc -b
@@ -154,7 +161,7 @@ The project is copied inside the container, so your folder only receives the fin
 cd naviplayer
 podman run --rm -v "$PWD":/src:Z debian:trixie bash -c '
   apt-get update &&
-  apt-get install -y --no-install-recommends build-essential debhelper cmake libgl-dev qt6-base-dev qt6-multimedia-dev &&
+  apt-get install -y --no-install-recommends build-essential debhelper cmake pkgconf libgl-dev qt6-base-dev qt6-multimedia-dev libtag-dev &&
   cp -r /src /tmp/naviplayer && cd /tmp/naviplayer && rm -rf build &&
   dpkg-buildpackage -us -uc -b &&
   cp /tmp/naviplayer_*.deb /src/'
@@ -165,9 +172,34 @@ same way: replace `podman` with `docker` and drop the `:Z`.
 
 ## First run
 
-The settings dialog opens automatically. Enter the server address (for example
-`https://music.example.com`), your username and password, press **Test connection**,
-then **Save**. The app reads the album list and starts the first album.
+The settings dialog opens automatically.
+
+* **Music** tab: choose where albums come from (your music folders, your Navidrome
+  server, or both) and add your music folders with **Add folder…**.
+* **Navidrome** tab: if you use a server, enter its address (for example
+  `https://music.example.com`), your username and password, press
+  **Test connection**, then **Save**.
+
+The app reads the album lists and starts the first album.
+
+## Local music folders
+
+* The app scans the folders you add (and everything below them) for `.mp3`, `.flac`,
+  `.ogg`, `.oga` and `.opus` files. The scan runs in the background; the status bar
+  shows its progress.
+* Files are grouped into albums by their **album artist + album** tags, so multi-disc
+  albums stay together even when the discs are in separate folders. Files without an
+  album artist tag are grouped by album title within their folder (a `CD1`/`Disc 2`
+  folder counts as its parent), and files without any album tag by folder.
+* Tracks play in disc, then track-number order.
+* Covers come from `cover`, `folder`, `front`, `album` or `albumart` `.jpg`/`.png`
+  files in the album's folder, or from the picture embedded in the first file.
+* The first scan reads every file; the results are cached, so later scans (at startup,
+  every 6 hours, and with **Check for new albums**) only read files that changed.
+* With **Both** sources, an album that is in a music folder *and* on Navidrome (same
+  album artist and title) plays only once per round. **When an album is in both
+  places** chooses which copy plays: the local one (default), the Navidrome one, or
+  both copies.
 
 ## Where things are kept
 
@@ -175,11 +207,14 @@ then **Save**. The app reads the album list and starts the first album.
 |---|---|---|
 | Settings and login token | `~/.config/naviplayer/naviplayer.conf` | Registry, `HKCU\Software\naviplayer` |
 | Play order and position | `~/.local/share/naviplayer/naviplayer/state.json` | `%APPDATA%\naviplayer\naviplayer\state.json` |
+| Local music tag cache | `~/.local/share/naviplayer/naviplayer/library.json` | `%APPDATA%\naviplayer\naviplayer\library.json` |
+| Last Navidrome album list | `~/.local/share/naviplayer/naviplayer/navidrome-albums.json` | `%APPDATA%\naviplayer\naviplayer\navidrome-albums.json` |
 | Current album cover | `~/.cache/naviplayer/naviplayer/` | `%LOCALAPPDATA%\naviplayer\naviplayer\cache\` |
 
 The password is never stored. The app keeps the Subsonic login token
 (`md5(password + salt)`) instead, in a file only your user can read.
-Deleting `state.json` starts a fresh shuffle.
+Deleting `state.json` starts a fresh shuffle; deleting `library.json` makes the next
+scan re-read every local file.
 
 ## Controls
 
@@ -198,8 +233,9 @@ Deleting `state.json` starts a fresh shuffle.
 
 ## How the album rotation works
 
-The app fetches every album id from the server and shuffles them into a "deck".
-Albums are drawn from the top. A skipped album counts as played. When the deck runs
-out, a new round starts with a fresh shuffle. The album list is re-read at startup
-and every 6 hours: new albums are slipped into random positions in the unplayed part
-of the deck, and deleted ones are dropped.
+The app puts every album from the sources you chose (local folders, Navidrome or both)
+into one shuffled "deck". Albums are drawn from the top. A skipped album counts as
+played. When the deck runs out, a new round starts with a fresh shuffle. The album
+lists are re-read at startup and every 6 hours: new albums are slipped into random
+positions in the unplayed part of the deck, and removed ones are dropped. If the
+server can't be reached, its albums stay in the deck from the last list it sent.

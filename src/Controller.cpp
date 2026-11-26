@@ -1,12 +1,18 @@
 #include "Controller.h"
 
 #include "AppSettings.h"
+#include "LocalLibrary.h"
 #include "StateStore.h"
 
 #include <QAudioOutput>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 #include <QUrl>
 
@@ -22,6 +28,18 @@ constexpr int kCoverSize = 600;
 Controller::Controller(QObject *parent)
     : QObject(parent)
 {
+    m_local = new LocalLibrary(this);
+    connect(m_local, &LocalLibrary::scanStarted, this,
+            [this] { emit statusChanged(tr("Scanning your music folders…"), true); });
+    connect(m_local, &LocalLibrary::scanProgress, this, [this](int files) {
+        emit statusChanged(tr("Scanning your music folders… %1 files").arg(files), true);
+    });
+    connect(m_local, &LocalLibrary::scanFinished, this, [this] {
+        if (AppSettings::albumSource() != QLatin1String("navidrome") && !m_local->folders().isEmpty())
+            emit statusChanged(tr("%n local album(s) found", "", m_local->albumCount()), true);
+        rebuildDeck();
+    });
+
     m_audio = new QAudioOutput(this);
     m_audio->setVolume(AppSettings::volume());
     m_player = new QMediaPlayer(this);
@@ -65,6 +83,8 @@ Controller::Controller(QObject *parent)
 void Controller::start()
 {
     m_api.setCredentials(AppSettings::credentials());
+    m_local->setFolders(AppSettings::localFolders());
+    loadNavidromeCache();
 
     PlaybackState st;
     StateStore::load(m_deck, st);
@@ -81,17 +101,25 @@ void Controller::start()
         emit positionChanged(m_lastPos, duration());
     }
 
-    if (!isConfigured()) {
-        emit statusChanged(tr("Not connected. Open Settings to add your Navidrome server."), false);
+    if (!hasAnySource()) {
+        emit statusChanged(tr("No music yet. Open Settings to add a music folder or your Navidrome server."), false);
         emit needsConfiguration();
         return;
     }
 
+    rebuildDeck();
     syncLibrary();
     if (m_album.isValid())
         loadAlbumById(m_album.id, m_track, m_lastPos, m_wantPlay, false);
     else
         nextAlbumInternal(AppSettings::resumePlaying());
+}
+
+bool Controller::hasAnySource() const
+{
+    const QString source = AppSettings::albumSource();
+    return (source != QLatin1String("local") && isConfigured())
+           || (source != QLatin1String("navidrome") && !m_local->folders().isEmpty());
 }
 
 void Controller::reloadCredentials()
@@ -108,40 +136,59 @@ void Controller::reloadCredentials()
 
     const bool sameServer = old.baseUrl == now.baseUrl && old.user == now.user;
     if (!sameServer) {
-        // A different library: its album ids mean nothing here.
-        m_player->stop();
-        m_player->setSource(QUrl());
-        m_deck = AlbumDeck();
-        m_album = Album();
-        m_track = -1;
-        m_wantPlay = false;
-        m_cover = QImage();
-        m_coverPath.clear();
-        emit albumChanged();
-        emit coverChanged(m_cover);
-        emit deckChanged();
-        emit playingChanged(false);
-        saveState();
+        // A different library: the old server's album ids mean nothing here.
+        m_naviAlbums.clear();
+        m_naviKnown = true;
+        saveNavidromeCache();
+        if (m_album.isValid() && !m_album.isLocal()) {
+            m_player->stop();
+            m_player->setSource(QUrl());
+            m_album = Album();
+            m_track = -1;
+            m_wantPlay = false;
+            m_cover = QImage();
+            m_coverPath.clear();
+            emit albumChanged();
+            emit coverChanged(m_cover);
+            emit playingChanged(false);
+        }
     }
-    if (!isConfigured())
+    rebuildDeck();
+    if (!hasAnySource())
         return;
 
     syncLibrary();
-    if (!m_album.isValid())
-        nextAlbumInternal(true);
-    else if (hasTrack() && (m_wantPlay || m_player->error() != QMediaPlayer::NoError))
+    if (!m_album.isValid()) {
+        if (!m_loading && !m_pendingNextAlbum)
+            nextAlbumInternal(true);
+    } else if (hasTrack() && !isLocalTrack() && (m_wantPlay || m_player->error() != QMediaPlayer::NoError))
         playTrack(m_track, position(), m_wantPlay);
+}
+
+void Controller::reloadLibrarySettings()
+{
+    m_local->setFolders(AppSettings::localFolders());
+    rebuildDeck();
+    if (!hasAnySource())
+        return;
+    syncLibrary();
+    if (!m_album.isValid() && !m_loading && !m_pendingNextAlbum)
+        nextAlbumInternal(true);
 }
 
 // ---------------------------------------------------------------- library
 
 void Controller::syncLibrary()
 {
-    if (m_syncing || !isConfigured())
+    const QString source = AppSettings::albumSource();
+    if (source != QLatin1String("navidrome"))
+        m_local->rescan();
+    if (source == QLatin1String("local") || m_syncing || !isConfigured())
         return;
+
     m_syncing = true;
     const quint64 gen = ++m_syncGen;
-    m_api.fetchAllAlbumIds([this, gen](const ApiError &e, const QStringList &ids) {
+    m_api.fetchAllAlbums([this, gen](const ApiError &e, const QList<AlbumRef> &albums) {
         if (gen != m_syncGen)
             return;
         m_syncing = false;
@@ -150,17 +197,76 @@ void Controller::syncLibrary()
                 emit statusChanged(tr("Login failed: %1. Check Settings.").arg(e.message), false);
                 return;
             }
+            if (m_pendingNextAlbum)
+                emit statusChanged(tr("Can't reach the server. Retrying in a minute…"), false);
             QTimer::singleShot(kSyncRetryMs, this, &Controller::syncLibrary);
             return;
         }
-        m_deck.sync(ids);
-        emit deckChanged();
-        saveState();
-        if (m_pendingNextAlbum) {
+        m_naviAlbums = albums;
+        m_naviKnown = true;
+        saveNavidromeCache();
+        rebuildDeck();
+    });
+}
+
+// Puts together the album ids from the sources in use, leaving out the copy
+// the user doesn't want when an album is in both places, and brings the deck
+// in line with them.
+void Controller::rebuildDeck()
+{
+    const QString source = AppSettings::albumSource();
+    const QString duplicates = AppSettings::duplicatePreference();
+    const bool useLocal = source != QLatin1String("navidrome");
+    const bool useNavi = source != QLatin1String("local") && isConfigured();
+
+    QSet<QString> localKeys;
+    if (useLocal && useNavi && duplicates == QLatin1String("local"))
+        localKeys = m_local->albumKeys();
+
+    QStringList ids;
+    QSet<QString> naviKeys;
+    if (useNavi) {
+        if (m_naviKnown) {
+            for (const AlbumRef &r : std::as_const(m_naviAlbums)) {
+                const QString key = LocalLibrary::albumKey(r.artist, r.name);
+                if (localKeys.contains(key))
+                    continue; // the local copy plays instead
+                ids.append(r.id);
+                naviKeys.insert(key);
+            }
+        } else {
+            // The album list hasn't been read yet (first start after updating):
+            // keep the Navidrome albums the deck already has.
+            const QStringList known = m_deck.allIds();
+            for (const QString &id : known) {
+                if (!id.startsWith(QLatin1String("local:")))
+                    ids.append(id);
+            }
+        }
+    }
+    if (useLocal) {
+        const bool preferNavi = useNavi && m_naviKnown && duplicates == QLatin1String("navidrome");
+        const QStringList localIds = m_local->albumIds();
+        for (const QString &id : localIds) {
+            if (preferNavi && naviKeys.contains(m_local->keyOf(id)))
+                continue; // the Navidrome copy plays instead
+            ids.append(id);
+        }
+    }
+
+    m_deck.sync(ids);
+    emit deckChanged();
+    saveState();
+
+    if (m_pendingNextAlbum) {
+        if (!m_deck.isEmpty()) {
             m_pendingNextAlbum = false;
             nextAlbumInternal(m_pendingAutoplay);
+        } else if (!m_syncing && !m_local->isScanning()) {
+            m_pendingNextAlbum = false;
+            emit statusChanged(tr("No albums found"), false);
         }
-    });
+    }
 }
 
 void Controller::startNewRound()
@@ -168,6 +274,44 @@ void Controller::startNewRound()
     m_deck.startNewRound();
     emit deckChanged();
     saveState();
+}
+
+static QString navidromeCachePath()
+{
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QDir().mkpath(dir);
+    return dir + QStringLiteral("/navidrome-albums.json");
+}
+
+void Controller::loadNavidromeCache()
+{
+    QFile f(navidromeCachePath());
+    if (!f.open(QIODevice::ReadOnly))
+        return;
+    const QJsonArray arr = QJsonDocument::fromJson(f.readAll()).array();
+    m_naviAlbums.clear();
+    for (const QJsonValue &v : arr) {
+        const QJsonObject o = v.toObject();
+        AlbumRef r;
+        r.id = o.value("id").toString();
+        r.name = o.value("name").toString();
+        r.artist = o.value("artist").toString();
+        if (!r.id.isEmpty())
+            m_naviAlbums.append(r);
+    }
+    m_naviKnown = true;
+}
+
+void Controller::saveNavidromeCache() const
+{
+    QJsonArray arr;
+    for (const AlbumRef &r : m_naviAlbums)
+        arr.append(QJsonObject{{"id", r.id}, {"name", r.name}, {"artist", r.artist}});
+    QSaveFile f(navidromeCachePath());
+    if (!f.open(QIODevice::WriteOnly))
+        return;
+    f.write(QJsonDocument(arr).toJson(QJsonDocument::Compact));
+    f.commit();
 }
 
 // ---------------------------------------------------------------- albums
@@ -180,17 +324,18 @@ void Controller::nextAlbum()
 void Controller::nextAlbumInternal(bool autoplay)
 {
     if (m_deck.isEmpty()) {
-        if (m_syncing || !isConfigured()) {
-            // The album list hasn't arrived yet; carry on once it does.
-            m_pendingNextAlbum = true;
-            m_pendingAutoplay = autoplay;
-            m_wantPlay = autoplay;
-            emit playingChanged(m_wantPlay);
-            emit statusChanged(tr("Reading the album list…"), true);
-            syncLibrary();
+        if (!hasAnySource()) {
+            emit statusChanged(tr("No music yet. Open Settings to add a music folder or your Navidrome server."), false);
             return;
         }
-        emit statusChanged(tr("No albums found on the server"), false);
+        // The album lists haven't arrived yet; carry on once they do.
+        m_pendingNextAlbum = true;
+        m_pendingAutoplay = autoplay;
+        m_wantPlay = autoplay;
+        emit playingChanged(m_wantPlay);
+        emit statusChanged(tr("Reading the album list…"), true);
+        if (!m_syncing && !m_local->isScanning())
+            syncLibrary();
         return;
     }
     const QString id = m_deck.draw();
@@ -207,37 +352,34 @@ void Controller::loadAlbumById(const QString &id, int track, qint64 posMs, bool 
     emit playingChanged(m_wantPlay);
     emit statusChanged(tr("Loading album…"), true);
 
+    if (id.startsWith(QLatin1String("local:"))) {
+        // Already in memory; finish on the next event-loop turn like a server reply would.
+        QTimer::singleShot(0, this, [this, token, id, track, posMs] {
+            if (token != m_loadToken)
+                return;
+            m_loading = false;
+            const Album a = m_local->album(id);
+            if (a.isValid() && !a.songs.isEmpty())
+                albumLoaded(a, track, posMs);
+            else
+                skipUnavailableAlbum(tr("Skipping an album that is no longer in your music folders"));
+        });
+        return;
+    }
+
     m_api.fetchAlbum(id, [this, token, id, track, posMs, fromDeck](const ApiError &e, const Album &a) {
         if (token != m_loadToken)
             return; // the user has moved on
         m_loading = false;
 
         if (e.ok() && !a.songs.isEmpty()) {
-            resetRetry();
-            m_skipGuard = 0;
-            if (m_album.id == a.id) {
-                m_album = a; // refresh the saved copy
-                emit albumChanged();
-                if (m_cover.isNull())
-                    fetchCoverFor(a);
-            } else {
-                setAlbum(a);
-            }
-            const int t = qBound(0, track, int(a.songs.size()) - 1);
-            playTrack(t, posMs, m_wantPlay);
-            reportConnected();
+            albumLoaded(a, track, posMs);
             return;
         }
 
         if (e.ok() || e.kind == ApiError::NotFound || e.kind == ApiError::Parse) {
             // Deleted on the server, or empty: skip it.
-            if (++m_skipGuard > 25) {
-                m_skipGuard = 0;
-                emit statusChanged(tr("Many albums in a row couldn't be loaded, so playback stopped"), false);
-                return;
-            }
-            emit statusChanged(tr("Skipping an album the server couldn't provide"), false);
-            nextAlbumInternal(m_wantPlay);
+            skipUnavailableAlbum(tr("Skipping an album the server couldn't provide"));
             return;
         }
 
@@ -258,6 +400,34 @@ void Controller::loadAlbumById(const QString &id, int track, qint64 posMs, bool 
                 loadAlbumById(id, track, posMs, m_wantPlay, false);
         }, tr("Can't reach the server"));
     });
+}
+
+void Controller::albumLoaded(const Album &a, int track, qint64 posMs)
+{
+    resetRetry();
+    m_skipGuard = 0;
+    if (m_album.id == a.id) {
+        m_album = a; // refresh the saved copy
+        emit albumChanged();
+        if (m_cover.isNull())
+            fetchCoverFor(a);
+    } else {
+        setAlbum(a);
+    }
+    const int t = qBound(0, track, int(a.songs.size()) - 1);
+    playTrack(t, posMs, m_wantPlay);
+    reportConnected();
+}
+
+void Controller::skipUnavailableAlbum(const QString &message)
+{
+    if (++m_skipGuard > 25) {
+        m_skipGuard = 0;
+        emit statusChanged(tr("Many albums in a row couldn't be loaded, so playback stopped"), false);
+        return;
+    }
+    emit statusChanged(message, false);
+    nextAlbumInternal(m_wantPlay);
 }
 
 void Controller::setAlbum(const Album &a)
@@ -285,26 +455,36 @@ QString Controller::coverPathFor(const QString &albumId) const
 
 void Controller::fetchCoverFor(const Album &a)
 {
+    if (a.isLocal()) {
+        const QImage img = m_local->cover(a);
+        if (!img.isNull())
+            storeCover(a.id, img);
+        return;
+    }
     if (a.coverArt.isEmpty() || !isConfigured())
         return;
     const QString albumId = a.id;
     m_api.fetchCover(a.coverArt, kCoverSize, [this, albumId](const QImage &img) {
-        if (img.isNull() || m_album.id != albumId)
-            return;
-        m_cover = img;
-        // Saved to a file so MPRIS can show it and the next start can use it offline.
-        const QString path = coverPathFor(albumId);
-        const QString dir = QFileInfo(path).absolutePath();
-        QDir().mkpath(dir);
-        const QStringList old = QDir(dir).entryList({QStringLiteral("cover-*.png")}, QDir::Files);
-        for (const QString &f : old) {
-            if (dir + QLatin1Char('/') + f != path)
-                QFile::remove(dir + QLatin1Char('/') + f);
-        }
-        if (img.save(path, "PNG"))
-            m_coverPath = path;
-        emit coverChanged(m_cover);
+        if (!img.isNull() && m_album.id == albumId)
+            storeCover(albumId, img);
     });
+}
+
+void Controller::storeCover(const QString &albumId, const QImage &img)
+{
+    m_cover = img;
+    // Saved to a file so MPRIS can show it and the next start can use it offline.
+    const QString path = coverPathFor(albumId);
+    const QString dir = QFileInfo(path).absolutePath();
+    QDir().mkpath(dir);
+    const QStringList old = QDir(dir).entryList({QStringLiteral("cover-*.png")}, QDir::Files);
+    for (const QString &f : old) {
+        if (dir + QLatin1Char('/') + f != path)
+            QFile::remove(dir + QLatin1Char('/') + f);
+    }
+    if (img.save(path, "PNG"))
+        m_coverPath = path;
+    emit coverChanged(m_cover);
 }
 
 // ---------------------------------------------------------------- tracks
@@ -322,11 +502,13 @@ void Controller::playTrack(int index, qint64 startMs, bool autoplay)
     const Song &s = m_album.songs.at(index);
     m_player->stop();
     m_player->setSource(QUrl()); // so a retry of the same URL really reloads
-    m_player->setSource(m_api.streamUrl(s.id));
+    const bool local = !s.path.isEmpty();
+    m_player->setSource(local ? QUrl::fromLocalFile(s.path) : m_api.streamUrl(s.id));
     if (autoplay) {
         m_idleTimer.invalidate();
         m_player->play();
-        m_api.scrobble(s.id, false); // "now playing"
+        if (!local)
+            m_api.scrobble(s.id, false); // "now playing"
     } else {
         m_idleTimer.start(); // the stream is open but idle
     }
@@ -393,7 +575,8 @@ void Controller::play()
     // After a long pause the server (or a proxy in front of it) has usually closed
     // the idle HTTP connection, so the player would only play what it had
     // buffered and then fail. Reopen the stream at the saved position instead.
-    const bool stale = m_idleTimer.isValid() && m_idleTimer.elapsed() > kStaleStreamMs;
+    // (Local files don't have this problem.)
+    const bool stale = !isLocalTrack() && m_idleTimer.isValid() && m_idleTimer.elapsed() > kStaleStreamMs;
 
     const auto status = m_player->mediaStatus();
     if (stale || m_player->source().isEmpty() || m_player->error() != QMediaPlayer::NoError
@@ -486,7 +669,10 @@ void Controller::applyPendingSeek()
 
 void Controller::reportConnected()
 {
-    emit statusChanged(tr("Connected to %1").arg(serverHost()), true);
+    if (m_album.isLocal())
+        emit statusChanged(tr("Playing from %1").arg(QDir::toNativeSeparators(m_album.folder)), true);
+    else
+        emit statusChanged(tr("Connected to %1").arg(serverHost()), true);
 }
 
 // ---------------------------------------------------------------- player events
@@ -500,6 +686,7 @@ void Controller::onMediaStatus(QMediaPlayer::MediaStatus status)
         break;
     case QMediaPlayer::BufferedMedia:
         applyPendingSeek();
+        m_localErrors = 0;
         if (m_trackErrors > 0 || m_retryDelay > 2) {
             m_trackErrors = 0;
             resetRetry();
@@ -509,15 +696,18 @@ void Controller::onMediaStatus(QMediaPlayer::MediaStatus status)
     case QMediaPlayer::EndOfMedia: {
         if (!hasTrack())
             break;
-        // A dropped connection can look like the end of the file: if we stopped
-        // well before the track's length, treat it as an error and resume.
-        const qint64 expected = qint64(m_album.songs.at(m_track).durationSec) * 1000;
-        if (expected > 10000 && m_lastPos < expected - 5000) {
-            onPlayerError(QMediaPlayer::NetworkError, tr("the stream ended early"));
-            break;
+        if (!isLocalTrack()) {
+            // A dropped connection can look like the end of the file: if we stopped
+            // well before the track's length, treat it as an error and resume.
+            const qint64 expected = qint64(m_album.songs.at(m_track).durationSec) * 1000;
+            if (expected > 10000 && m_lastPos < expected - 5000) {
+                onPlayerError(QMediaPlayer::NetworkError, tr("the stream ended early"));
+                break;
+            }
+            m_api.scrobble(m_album.songs.at(m_track).id, true);
         }
-        m_api.scrobble(m_album.songs.at(m_track).id, true);
         m_trackErrors = 0;
+        m_localErrors = 0;
         // Not from inside the player's own signal handler.
         QMetaObject::invokeMethod(this, &Controller::nextTrack, Qt::QueuedConnection);
         break;
@@ -531,6 +721,22 @@ void Controller::onPlayerError(QMediaPlayer::Error error, const QString &message
 {
     if (error == QMediaPlayer::NoError || !hasTrack())
         return;
+
+    if (isLocalTrack()) {
+        // A local file that can't be played won't get better by retrying: skip it.
+        ++m_retryGen;
+        if (++m_localErrors > 20) {
+            m_localErrors = 0;
+            pause();
+            emit statusChanged(tr("Many files in a row couldn't be played, so playback stopped"), false);
+            return;
+        }
+        const QString name = QFileInfo(m_album.songs.at(m_track).path).fileName();
+        emit statusChanged(tr("Skipped %1 (%2)").arg(name, message), false);
+        QMetaObject::invokeMethod(this, &Controller::nextTrack, Qt::QueuedConnection);
+        return;
+    }
+
     const int index = m_track;
     const qint64 pos = position();
     const quint64 gen = ++m_retryGen;

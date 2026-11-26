@@ -7,6 +7,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRandomGenerator>
+#include <QSet>
 
 namespace {
 const QString kClientName = QStringLiteral("naviplayer");
@@ -118,12 +119,12 @@ void SubsonicApi::ping(std::function<void(const ApiError &, const QString &)> cb
     });
 }
 
-void SubsonicApi::fetchAllAlbumIds(std::function<void(const ApiError &, const QStringList &)> cb)
+void SubsonicApi::fetchAllAlbums(std::function<void(const ApiError &, const QList<AlbumRef> &)> cb)
 {
-    fetchAlbumPage(std::make_shared<QStringList>(), 0, cb);
+    fetchAlbumPage(std::make_shared<QList<AlbumRef>>(), 0, cb);
 }
 
-void SubsonicApi::fetchAlbumPage(std::shared_ptr<QStringList> acc, int offset, IdsCb cb)
+void SubsonicApi::fetchAlbumPage(std::shared_ptr<QList<AlbumRef>> acc, int offset, AlbumsCb cb)
 {
     QUrlQuery q;
     q.addQueryItem(QStringLiteral("type"), QStringLiteral("alphabeticalByName"));
@@ -132,18 +133,30 @@ void SubsonicApi::fetchAlbumPage(std::shared_ptr<QStringList> acc, int offset, I
     getJson(buildUrl(QStringLiteral("getAlbumList2"), q),
             [this, acc, offset, cb](const ApiError &e, const QJsonObject &root) {
                 if (!e.ok()) {
-                    cb(e, QStringList());
+                    cb(e, QList<AlbumRef>());
                     return;
                 }
                 const QJsonArray arr = root.value("albumList2").toObject().value("album").toArray();
                 for (const QJsonValue &v : arr) {
-                    const QString id = v.toObject().value("id").toString();
-                    if (!id.isEmpty())
-                        acc->append(id);
+                    const QJsonObject o = v.toObject();
+                    AlbumRef r;
+                    r.id = o.value("id").toString();
+                    r.name = o.value("name").toString();
+                    r.artist = o.value("artist").toString();
+                    if (!r.id.isEmpty())
+                        acc->append(r);
                 }
                 if (arr.size() < kPageSize) {
-                    acc->removeDuplicates();
-                    cb(ApiError(), *acc);
+                    // Drop duplicate ids, keeping the first of each.
+                    QSet<QString> seen;
+                    QList<AlbumRef> unique;
+                    for (const AlbumRef &r : std::as_const(*acc)) {
+                        if (!seen.contains(r.id)) {
+                            seen.insert(r.id);
+                            unique.append(r);
+                        }
+                    }
+                    cb(ApiError(), unique);
                     return;
                 }
                 fetchAlbumPage(acc, offset + kPageSize, cb);

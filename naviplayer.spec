@@ -1,7 +1,7 @@
 Name:           naviplayer
 Version:        0.1.0
 Release:        1%{?dist}
-Summary:        Plays random full albums from a Navidrome server
+Summary:        Plays random full albums from music folders or a Navidrome server
 
 # Change this to the license you choose for the project (and update debian/copyright).
 License:        MIT
@@ -11,14 +11,16 @@ BuildRequires:  cmake >= 3.21
 BuildRequires:  gcc-c++
 BuildRequires:  qt6-qtbase-devel >= 6.8
 BuildRequires:  qt6-qtmultimedia-devel >= 6.8
+BuildRequires:  pkgconf-pkg-config
+BuildRequires:  pkgconfig(taglib) >= 2.0
 BuildRequires:  desktop-file-utils
 
 Requires:       hicolor-icon-theme
 
 %description
-A small desktop client for Navidrome that plays random full albums, each in
-track order, and never repeats an album until every album on the server has
-been played. It remembers the album, track and position across restarts, and
+A small music player that plays random full albums, each in track order,
+from local music folders (MP3, FLAC, Ogg) and/or a Navidrome server, and never
+repeats an album until every album has been played. It remembers the album, track and position across restarts, and
 can be controlled from the system tray and the desktop's media controls (MPRIS).
 
 %prep

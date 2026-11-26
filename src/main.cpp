@@ -69,8 +69,11 @@ int main(int argc, char *argv[])
         SettingsDialog dlg(&controller, trayAvailable, &window);
         if (dlg.exec() == QDialog::Accepted) {
             Theme::apply(AppSettings::theme());
+            // Login first: reloading it cancels any album load in progress.
             if (dlg.loginChanged())
                 controller.reloadCredentials();
+            if (dlg.libraryChanged())
+                controller.reloadLibrarySettings();
         }
         settingsOpen = false;
     };

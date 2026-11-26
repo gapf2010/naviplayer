@@ -6,6 +6,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDir>
 #include <QEvent>
 #include <QFont>
 #include <QGridLayout>
@@ -376,7 +377,9 @@ void MainWindow::onAlbumChanged()
     if (a.year > 0)
         meta << QString::number(a.year);
     meta << tr("%n track(s)", "", int(a.songs.size()));
+    meta << (a.isLocal() ? tr("Local") : tr("Navidrome"));
     m_meta->setText(meta.join(QStringLiteral(" · ")));
+    m_albumTitle->setToolTip(a.isLocal() ? QDir::toNativeSeparators(a.folder) : QString());
 
     int n = 1;
     for (const Song &s : a.songs) {

@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QSettings>
 #include <QString>
+#include <QStringList>
 #include <QVariant>
 
 // Small helpers around QSettings (~/.config/naviplayer/naviplayer.conf on Linux,
@@ -61,5 +62,26 @@ inline void setCredentials(const SubsonicApi::Credentials &c)
     set("server/salt", c.salt);
     set("server/token", c.token);
 }
+
+inline QStringList localFolders()
+{
+    return store().value(QStringLiteral("local/folders")).toStringList();
+}
+
+// Where albums come from: "local", "navidrome" or "both".
+inline QString albumSource()
+{
+    const QString v = value("library/source");
+    if (!v.isEmpty())
+        return v;
+    // The default is local folders. An existing Navidrome-only setup (from before
+    // this setting existed) keeps playing from Navidrome until a source is chosen.
+    return (credentials().isComplete() && localFolders().isEmpty()) ? QStringLiteral("navidrome")
+                                                                     : QStringLiteral("local");
+}
+
+// When an album is both in a local folder and on Navidrome (with "both" sources):
+// "local" or "navidrome" plays only that copy, "both" plays each copy.
+inline QString duplicatePreference() { return value("library/duplicates", QStringLiteral("local")); }
 
 } // namespace AppSettings

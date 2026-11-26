@@ -8,12 +8,26 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network Multimedia)
 qt_standard_project_setup()
 
+# TagLib 2.0+ reads the tags of local music files.
+# Linux: through pkg-config. Windows (vcpkg): through TagLib's CMake package.
+find_package(PkgConfig QUIET)
+if(PKG_CONFIG_FOUND)
+    pkg_check_modules(TAGLIB IMPORTED_TARGET taglib>=2.0)
+endif()
+if(TAGLIB_FOUND)
+    set(NAVIPLAYER_TAGLIB PkgConfig::TAGLIB)
+else()
+    find_package(TagLib 2.0 REQUIRED CONFIG)
+    set(NAVIPLAYER_TAGLIB TagLib::tag)
+endif()
+
 qt_add_executable(naviplayer WIN32
     src/main.cpp
     src/Types.h
     src/AppSettings.h
     src/SubsonicApi.h src/SubsonicApi.cpp
     src/AlbumDeck.h src/AlbumDeck.cpp
+    src/LocalLibrary.h src/LocalLibrary.cpp
     src/StateStore.h src/StateStore.cpp
     src/Controller.h src/Controller.cpp
     src/MainWindow.h src/MainWindow.cpp
@@ -24,7 +38,7 @@ qt_add_executable(naviplayer WIN32
 )
 
 target_compile_definitions(naviplayer PRIVATE APP_VERSION="${PROJECT_VERSION}")
-target_link_libraries(naviplayer PRIVATE Qt6::Widgets Qt6::Network Qt6::Multimedia)
+target_link_libraries(naviplayer PRIVATE Qt6::Widgets Qt6::Network Qt6::Multimedia ${NAVIPLAYER_TAGLIB})
 
 # MPRIS media controls (GNOME top bar, KDE media widget, playerctl, media keys)
 if(UNIX AND NOT APPLE)

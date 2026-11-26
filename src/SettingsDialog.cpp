@@ -2,18 +2,24 @@
 
 #include "AppSettings.h"
 #include "Controller.h"
+#include "LocalLibrary.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QFileDialog>
 #include <QFont>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QTabWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -46,10 +52,132 @@ SettingsDialog::SettingsDialog(Controller *controller, bool trayAvailable, QWidg
             f.setPixelSize(qRound(f.pixelSize() * kGnomeFontScale));
         setFont(f);
     }
-    auto *layout = new QVBoxLayout(this);
 
-    // ---- server
-    auto *serverBox = new QGroupBox(tr("Server"));
+    auto *layout = new QVBoxLayout(this);
+    m_tabs = new QTabWidget;
+    m_tabs->addTab(buildMusicTab(), tr("Music"));
+    m_tabs->addTab(buildServerTab(), tr("Navidrome"));
+    m_tabs->addTab(buildGeneralTab(trayAvailable), tr("General"));
+    layout->addWidget(m_tabs);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+    connect(buttons, &QDialogButtonBox::accepted, this, &SettingsDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &SettingsDialog::reject);
+    layout->addWidget(buttons);
+
+    LocalLibrary *lib = m_c->localLibrary();
+    connect(lib, &LocalLibrary::scanStarted, this, &SettingsDialog::updateLocalStatus);
+    connect(lib, &LocalLibrary::scanProgress, this, &SettingsDialog::updateLocalStatus);
+    connect(lib, &LocalLibrary::scanFinished, this, &SettingsDialog::updateLocalStatus);
+    connect(m_c, &Controller::deckChanged, this, &SettingsDialog::updateRotation);
+    updateLocalStatus();
+    updateRotation();
+    updateSourceWidgets();
+
+    setMinimumWidth(520);
+}
+
+// ---------------------------------------------------------------- tabs
+
+QWidget *SettingsDialog::buildMusicTab()
+{
+    auto *page = new QWidget;
+    auto *layout = new QVBoxLayout(page);
+
+    // ---- where albums come from
+    auto *srcBox = new QGroupBox(tr("Play albums from"));
+    auto *srcLayout = new QVBoxLayout(srcBox);
+    m_srcLocal = new QRadioButton(tr("My music folders"));
+    m_srcNavidrome = new QRadioButton(tr("My Navidrome server"));
+    m_srcBoth = new QRadioButton(tr("Both"));
+    srcLayout->addWidget(m_srcLocal);
+    srcLayout->addWidget(m_srcNavidrome);
+    srcLayout->addWidget(m_srcBoth);
+    const QString source = AppSettings::albumSource();
+    if (source == QLatin1String("navidrome"))
+        m_srcNavidrome->setChecked(true);
+    else if (source == QLatin1String("both"))
+        m_srcBoth->setChecked(true);
+    else
+        m_srcLocal->setChecked(true);
+
+    auto *dupRow = new QHBoxLayout;
+    m_dupLabel = new QLabel(tr("When an album is in both places:"));
+    m_duplicates = new QComboBox;
+    m_duplicates->addItem(tr("Play the local copy"), QStringLiteral("local"));
+    m_duplicates->addItem(tr("Play the Navidrome copy"), QStringLiteral("navidrome"));
+    m_duplicates->addItem(tr("Play both copies"), QStringLiteral("both"));
+    const int dupIndex = m_duplicates->findData(AppSettings::duplicatePreference());
+    m_duplicates->setCurrentIndex(dupIndex >= 0 ? dupIndex : 0);
+    dupRow->addSpacing(24);
+    dupRow->addWidget(m_dupLabel);
+    dupRow->addWidget(m_duplicates, 1);
+    srcLayout->addLayout(dupRow);
+    for (QRadioButton *b : {m_srcLocal, m_srcNavidrome, m_srcBoth})
+        connect(b, &QRadioButton::toggled, this, &SettingsDialog::updateSourceWidgets);
+    layout->addWidget(srcBox);
+
+    // ---- local folders
+    auto *folderBox = new QGroupBox(tr("Music folders"));
+    auto *folderLayout = new QVBoxLayout(folderBox);
+    m_folders = new QListWidget;
+    m_folders->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_folders->setMinimumHeight(fontMetrics().height() * 5);
+    const QStringList folders = AppSettings::localFolders();
+    for (const QString &f : folders) {
+        auto *item = new QListWidgetItem(QDir::toNativeSeparators(f), m_folders);
+        item->setData(Qt::UserRole, f);
+    }
+    auto *folderButtons = new QHBoxLayout;
+    auto *add = new QPushButton(tr("Add folder…"));
+    m_removeFolder = new QPushButton(tr("Remove"));
+    folderButtons->addWidget(add);
+    folderButtons->addWidget(m_removeFolder);
+    folderButtons->addStretch(1);
+    m_localStatus = new QLabel;
+    m_localStatus->setForegroundRole(QPalette::PlaceholderText);
+    folderLayout->addWidget(m_folders);
+    folderLayout->addLayout(folderButtons);
+    folderLayout->addWidget(m_localStatus);
+    folderLayout->addWidget(hint(tr("MP3, FLAC and Ogg (Vorbis and Opus) files are grouped into albums by their "
+                                    "album and album artist tags, or by folder when those are missing.")));
+    connect(add, &QPushButton::clicked, this, &SettingsDialog::addFolder);
+    connect(m_removeFolder, &QPushButton::clicked, this, &SettingsDialog::removeFolders);
+    connect(m_folders, &QListWidget::itemSelectionChanged, this,
+            [this] { m_removeFolder->setEnabled(!m_folders->selectedItems().isEmpty()); });
+    m_removeFolder->setEnabled(false);
+    layout->addWidget(folderBox);
+
+    // ---- album rotation
+    auto *rotBox = new QGroupBox(tr("Album rotation"));
+    auto *rotLayout = new QVBoxLayout(rotBox);
+    m_rotation = new QLabel;
+    rotLayout->addWidget(m_rotation);
+    auto *rotButtons = new QHBoxLayout;
+    auto *checkNew = new QPushButton(tr("Check for new albums"));
+    auto *newRound = new QPushButton(tr("Start a new round"));
+    rotButtons->addWidget(checkNew);
+    rotButtons->addWidget(newRound);
+    rotButtons->addStretch(1);
+    rotLayout->addLayout(rotButtons);
+    connect(checkNew, &QPushButton::clicked, m_c, &Controller::syncLibrary);
+    connect(newRound, &QPushButton::clicked, this, [this] {
+        const auto answer = QMessageBox::question(
+            this, tr("Start a new round"),
+            tr("Reshuffle every album and start a new round? Albums already played in this round can come up again."));
+        if (answer == QMessageBox::Yes)
+            m_c->startNewRound();
+    });
+    layout->addWidget(rotBox);
+    layout->addStretch(1);
+    return page;
+}
+
+QWidget *SettingsDialog::buildServerTab()
+{
+    auto *page = new QWidget;
+    auto *layout = new QVBoxLayout(page);
+    auto *serverBox = new QGroupBox(tr("Navidrome server"));
     auto *form = new QFormLayout(serverBox);
     m_url = new QLineEdit(AppSettings::value("server/url"));
     m_url->setPlaceholderText(QStringLiteral("https://music.example.com"));
@@ -70,8 +198,18 @@ SettingsDialog::SettingsDialog(Controller *controller, bool trayAvailable, QWidg
     testRow->addWidget(m_testResult, 1);
     form->addRow(testRow);
     form->addRow(hint(tr("The password itself is never saved, only a login token made from it.")));
+    form->addRow(hint(tr("Leave these empty if you only play from your music folders. Clearing them "
+                         "removes the saved login.")));
     connect(m_test, &QPushButton::clicked, this, &SettingsDialog::testConnection);
     layout->addWidget(serverBox);
+    layout->addStretch(1);
+    return page;
+}
+
+QWidget *SettingsDialog::buildGeneralTab(bool trayAvailable)
+{
+    auto *page = new QWidget;
+    auto *layout = new QVBoxLayout(page);
 
     // ---- appearance
     auto *appBox = new QGroupBox(tr("Appearance"));
@@ -125,45 +263,71 @@ SettingsDialog::SettingsDialog(Controller *controller, bool trayAvailable, QWidg
                                      "minimizes it instead. On GNOME, the AppIndicator extension adds a tray.")));
     }
     layout->addWidget(winBox);
+    layout->addStretch(1);
+    return page;
+}
 
-    // ---- album rotation
-    auto *rotBox = new QGroupBox(tr("Album rotation"));
-    auto *rotLayout = new QVBoxLayout(rotBox);
-    m_rotation = new QLabel;
-    rotLayout->addWidget(m_rotation);
-    auto *rotButtons = new QHBoxLayout;
-    auto *checkNew = new QPushButton(tr("Check for new albums"));
-    auto *newRound = new QPushButton(tr("Start a new round"));
-    rotButtons->addWidget(checkNew);
-    rotButtons->addWidget(newRound);
-    rotButtons->addStretch(1);
-    rotLayout->addLayout(rotButtons);
-    connect(checkNew, &QPushButton::clicked, m_c, &Controller::syncLibrary);
-    connect(newRound, &QPushButton::clicked, this, [this] {
-        const auto answer = QMessageBox::question(
-            this, tr("Start a new round"),
-            tr("Reshuffle every album and start a new round? Albums already played in this round can come up again."));
-        if (answer == QMessageBox::Yes)
-            m_c->startNewRound();
-    });
-    connect(m_c, &Controller::deckChanged, this, &SettingsDialog::updateRotation);
-    updateRotation();
-    layout->addWidget(rotBox);
+// ---------------------------------------------------------------- music tab helpers
 
-    // ---- buttons
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
-    connect(buttons, &QDialogButtonBox::accepted, this, &SettingsDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, this, &SettingsDialog::reject);
-    layout->addWidget(buttons);
+QString SettingsDialog::selectedSource() const
+{
+    if (m_srcNavidrome->isChecked())
+        return QStringLiteral("navidrome");
+    if (m_srcBoth->isChecked())
+        return QStringLiteral("both");
+    return QStringLiteral("local");
+}
 
-    setMinimumWidth(480);
+QStringList SettingsDialog::folderList() const
+{
+    QStringList out;
+    for (int i = 0; i < m_folders->count(); ++i)
+        out.append(m_folders->item(i)->data(Qt::UserRole).toString());
+    return out;
+}
+
+void SettingsDialog::updateSourceWidgets()
+{
+    const bool both = m_srcBoth->isChecked();
+    m_dupLabel->setEnabled(both);
+    m_duplicates->setEnabled(both);
+}
+
+void SettingsDialog::addFolder()
+{
+    const QString dir = QFileDialog::getExistingDirectory(this, tr("Choose a music folder"), QDir::homePath());
+    if (dir.isEmpty())
+        return;
+    const QString clean = QDir::cleanPath(dir);
+    if (folderList().contains(clean))
+        return;
+    auto *item = new QListWidgetItem(QDir::toNativeSeparators(clean), m_folders);
+    item->setData(Qt::UserRole, clean);
+}
+
+void SettingsDialog::removeFolders()
+{
+    const QList<QListWidgetItem *> selected = m_folders->selectedItems();
+    for (QListWidgetItem *item : selected)
+        delete item;
+}
+
+void SettingsDialog::updateLocalStatus()
+{
+    const LocalLibrary *lib = m_c->localLibrary();
+    if (lib->isScanning())
+        m_localStatus->setText(tr("Scanning…"));
+    else if (lib->folders().isEmpty())
+        m_localStatus->setText(tr("No folders added yet."));
+    else
+        m_localStatus->setText(tr("%n album(s) found", "", lib->albumCount()));
 }
 
 void SettingsDialog::updateRotation()
 {
     const AlbumDeck &d = m_c->deck();
     if (d.total() == 0) {
-        m_rotation->setText(tr("The album list hasn't been read yet."));
+        m_rotation->setText(tr("No albums in the rotation yet."));
         return;
     }
     m_rotation->setText(tr("Round %1 · %2 of %3 albums played · %4 to go")
@@ -172,6 +336,8 @@ void SettingsDialog::updateRotation()
                             .arg(d.total())
                             .arg(d.total() - d.played()));
 }
+
+// ---------------------------------------------------------------- server
 
 bool SettingsDialog::credentialsFromForm(SubsonicApi::Credentials &out)
 {
@@ -219,16 +385,44 @@ void SettingsDialog::testConnection()
     });
 }
 
+// ---------------------------------------------------------------- save
+
 void SettingsDialog::accept()
 {
-    SubsonicApi::Credentials cred;
-    if (!credentialsFromForm(cred))
+    const QString source = selectedSource();
+    const QStringList folders = folderList();
+
+    if (source == QLatin1String("local") && folders.isEmpty()) {
+        m_tabs->setCurrentIndex(0);
+        m_localStatus->setText(tr("Add at least one music folder."));
         return;
+    }
+
+    // The server is needed when it's the only source, or when "Both" has no folders.
+    const bool serverTyped =
+        !m_url->text().trimmed().isEmpty() || !m_user->text().trimmed().isEmpty() || !m_pass->text().isEmpty();
+    const bool serverNeeded = source == QLatin1String("navidrome")
+                              || (source == QLatin1String("both") && folders.isEmpty());
 
     const SubsonicApi::Credentials old = AppSettings::credentials();
+    SubsonicApi::Credentials cred;
+    if (serverTyped || serverNeeded) {
+        if (!credentialsFromForm(cred)) {
+            m_tabs->setCurrentIndex(1);
+            return;
+        }
+    } // else: all fields empty, so no server (an existing login is removed)
+
     m_loginChanged = cred.baseUrl != old.baseUrl || cred.user != old.user || cred.token != old.token;
     if (m_loginChanged)
         AppSettings::setCredentials(cred);
+
+    const QString duplicates = m_duplicates->currentData().toString();
+    m_libraryChanged = source != AppSettings::albumSource() || folders != AppSettings::localFolders()
+                       || duplicates != AppSettings::duplicatePreference();
+    AppSettings::set("library/source", source);
+    AppSettings::set("library/duplicates", duplicates);
+    AppSettings::set("local/folders", folders);
 
     AppSettings::set("appearance/theme", m_themeLight->isChecked()  ? QStringLiteral("light")
                                          : m_themeDark->isChecked() ? QStringLiteral("dark")
