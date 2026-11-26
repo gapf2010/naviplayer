@@ -1,0 +1,31 @@
+# ---- CMake build folders (as used in the README)
+/build/
+/build-*/
+CMakeLists.txt.user*
+CMakeUserPresets.json
+compile_commands.json
+
+# ---- Debian packaging (dpkg-buildpackage leftovers)
+/obj-*/
+debian/naviplayer/
+debian/.debhelper/
+debian/debhelper-build-stamp
+debian/files
+debian/*.substvars
+debian/*.debhelper
+debian/*.log
+
+# ---- Package files and source tarballs
+*.deb
+*.rpm
+*.pkg.tar.zst
+*.tar.gz
+
+# ---- Editors and tools
+.vscode/
+.idea/
+.cache/
+.qtcreator/
+*.swp
+*~
+.DS_Store
