@@ -37,6 +37,8 @@ int main(int argc, char *argv[])
         QLocalSocket probe;
         probe.connectToServer(serverName);
         if (probe.waitForConnected(500)) {
+            qInfo("naviplayer is already running: showing its window and exiting. "
+                  "To restart it, quit it first (tray menu or Player menu, Quit).");
             probe.write("show\n");
             probe.waitForBytesWritten(500);
             probe.disconnectFromServer();
