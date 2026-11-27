@@ -23,9 +23,12 @@ int main(int argc, char *argv[])
     QApplication::setApplicationName(QStringLiteral("naviplayer"));
     QApplication::setApplicationDisplayName(QStringLiteral("Navidrome Player"));
     QApplication::setApplicationVersion(QString::fromLatin1(APP_VERSION));
+
     QGuiApplication::setDesktopFileName(QStringLiteral("naviplayer"));
     QApplication::setWindowIcon(Icons::appIcon(true));
     QApplication::setQuitOnLastWindowClosed(false);
+    // Shows which copy of the program is running (a build folder or an installed package).
+    qInfo("naviplayer %s running from %s", APP_VERSION, qPrintable(QApplication::applicationFilePath()));
 
     // ---- single instance: a second launch just shows the running window
     const QString user = qEnvironmentVariable("USER", qEnvironmentVariable("USERNAME"));

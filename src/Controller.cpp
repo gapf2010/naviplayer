@@ -18,6 +18,25 @@
 #include <QUrl>
 
 namespace {
+// The player's source without the query (which holds the login token), for logs.
+QString loggableSource(const QUrl &url)
+{
+    return url.isLocalFile() ? url.toLocalFile() : url.adjusted(QUrl::RemoveQuery).toString();
+}
+
+const char *errorKindName(ApiError::Kind k)
+{
+    switch (k) {
+    case ApiError::None: return "none";
+    case ApiError::Network: return "network";
+    case ApiError::Auth: return "login";
+    case ApiError::NotFound: return "not found";
+    case ApiError::Server: return "server";
+    case ApiError::Parse: return "bad reply";
+    }
+    return "?";
+}
+
 constexpr int kSaveIntervalMs = 10 * 1000;           // a crash loses at most this much position
 constexpr int kSyncIntervalMs = 6 * 60 * 60 * 1000;  // re-read the album list every 6 hours
 constexpr int kSyncRetryMs = 60 * 1000;
@@ -505,8 +524,11 @@ void Controller::loadAlbumById(const QString &id, int track, qint64 posMs, bool 
             albumLoaded(a, track, posMs);
             return;
         }
+        qWarning("naviplayer: couldn't load Navidrome album %s: %s (code %d) %s", qPrintable(id),
+                 e.ok() ? "no songs" : errorKindName(e.kind), e.code, qPrintable(e.message));
 
         if (e.ok() || e.kind == ApiError::NotFound || e.kind == ApiError::Parse) {
+            // (logged above)
             // Deleted on the server, or empty: skip it.
             skipUnavailableAlbum(tr("Skipping an album the server couldn't provide"));
             return;
@@ -851,6 +873,9 @@ void Controller::onPlayerError(QMediaPlayer::Error error, const QString &message
 {
     if (error == QMediaPlayer::NoError || !hasTrack())
         return;
+    qWarning("naviplayer: playback error %d on %s track %s: %s", int(error),
+             isLocalTrack() ? "local" : "Navidrome", qPrintable(loggableSource(m_player->source())),
+             qPrintable(message));
 
     if (isLocalTrack()) {
         // A local file that can't be played won't get better by retrying: skip it.
