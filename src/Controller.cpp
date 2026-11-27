@@ -631,7 +631,7 @@ void Controller::playTrack(int index, qint64 startMs, bool autoplay)
     const Song &s = m_album.songs.at(index);
     m_player->stop();
     m_player->setSource(QUrl()); // so a retry of the same URL really reloads
-    const bool local = !s.path.isEmpty();
+    const bool local = m_album.isLocal();
     m_player->setSource(local ? QUrl::fromLocalFile(s.path) : m_api.streamUrl(s.id));
     if (autoplay) {
         m_idleTimer.invalidate();

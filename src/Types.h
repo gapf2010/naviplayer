@@ -64,7 +64,11 @@ struct Album {
             song.durationSec = s.value("duration").toInt();
             song.track = s.value("track").toInt();
             song.disc = s.value("discNumber").toInt();
-            song.path = s.value("path").toString();
+            // Only local albums have file paths. Navidrome also sends a "path"
+            // (the file's place on the server), which must not be taken for a
+            // file on this computer.
+            if (a.isLocal())
+                song.path = s.value("path").toString();
             if (!song.id.isEmpty())
                 a.songs.append(song);
         }

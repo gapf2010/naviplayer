@@ -95,7 +95,7 @@ private:
     void scheduleRetry(const std::function<void()> &fn, const QString &what);
     void resetRetry() { m_retryDelay = 2; }
     bool hasTrack() const { return m_album.isValid() && m_track >= 0 && m_track < m_album.songs.size(); }
-    bool isLocalTrack() const { return hasTrack() && !m_album.songs.at(m_track).path.isEmpty(); }
+    bool isLocalTrack() const { return hasTrack() && m_album.isLocal(); }
     void reportConnected();
     void loadNavidromeCache();
     void saveNavidromeCache() const;
