@@ -143,6 +143,7 @@ void SubsonicApi::fetchAlbumPage(std::shared_ptr<QList<AlbumRef>> acc, int offse
                     r.id = o.value("id").toString();
                     r.name = o.value("name").toString();
                     r.artist = o.value("artist").toString();
+                    r.year = o.value("year").toInt();
                     if (!r.id.isEmpty())
                         acc->append(r);
                 }

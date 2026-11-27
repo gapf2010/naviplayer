@@ -6,6 +6,8 @@ track order, and never repeats an album until every album has been played.
 * **Albums from your music folders, a Navidrome server, or both.** Local folders can
   hold MP3, FLAC and Ogg (Vorbis and Opus) files. With both sources, an album found in
   both places plays only once per round.
+* **Find a specific album** by album or artist name and play it now or next, without
+  breaking the no-repeat rotation.
 * **Carries on where it left off.** Close the app, or reboot, and it resumes the same
   album, track and position.
 * **Controls everywhere:** the window, a tray icon, and on Linux the desktop's media
@@ -25,6 +27,7 @@ Sway…) and Windows.
 * [Settings](#settings)
 * [Local music folders](#local-music-folders)
 * [How the album rotation works](#how-the-album-rotation-works)
+* [Finding an album](#finding-an-album)
 * [Controls](#controls)
 * [Where things are kept](#where-things-are-kept)
 * [Project layout](#project-layout)
@@ -260,6 +263,27 @@ The album lists are re-read at startup and every 6 hours. New albums are slipped
 random positions in the unplayed part of the deck, and removed ones are dropped. If the
 server can't be reached, its albums stay in the deck from the last list it sent.
 
+## Finding an album
+
+Open **Player → Find album…** (Ctrl+F), the **Find album…** button above the track
+list, or **Find album…** in the tray menu, and type part of an album or artist name.
+
+* The search ignores accents and capital letters ("beyonce" finds "Beyoncé"), and the
+  words can be in any order ("blue miles" finds *Kind of Blue* by Miles Davis).
+* It lists the albums in the rotation, so it follows your **Play albums from** and
+  **When an album is in both places** settings. With an empty search box it lists
+  every album, by artist.
+* Use the arrow keys to pick a result, then:
+  * **Play now** (or Enter, or double-click): the album starts straight away and
+    counts as played this round. The album it interrupts doesn't count as played: it
+    goes back to a random place among this round's remaining albums.
+  * **Play next**: the album starts when the current one ends, and then counts as
+    played. The window shows it under "Up next", and **Player → Cancel "Up next"**
+    removes it. It's remembered if you quit the app.
+* When the chosen album ends, the random rotation carries on.
+* New albums show up in the search after the next library update (at startup, every
+  6 hours, or with **Check for new albums** in Settings).
+
 ## Controls
 
 * **Window:** previous track, play/pause, next track, next album, seek bar and volume.
@@ -267,7 +291,7 @@ server can't be reached, its albums stay in the deck from the last list it sent.
   played for more than 3 seconds (and always on the album's first track); press it
   again to go back a track. It never goes back to the previous album.
   Shortcuts: Space (play/pause), Ctrl+← (previous track), Ctrl+→ (next track),
-  Ctrl+Shift+→ (next album), Ctrl+, (settings), Ctrl+Q (quit).
+  Ctrl+Shift+→ (next album), Ctrl+F (find album), Ctrl+, (settings), Ctrl+Q (quit).
 * **Tray icon:** left-click shows or hides the window, middle-click plays or pauses
   (can be turned off), right-click opens the menu.
 * **Linux media controls (MPRIS):** the GNOME top bar, KDE's media widget, `playerctl`

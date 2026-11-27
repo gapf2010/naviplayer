@@ -10,6 +10,7 @@ struct PlaybackState {
     int trackIndex = 0;
     qint64 positionMs = 0;
     bool wasPlaying = false;
+    QString upNext;       // album chosen with "Play next", if any
 };
 
 // Saves and restores everything needed to carry on after a restart.

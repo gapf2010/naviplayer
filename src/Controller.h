@@ -44,6 +44,11 @@ public:
     QString coverFilePath() const { return m_coverPath; }
     QString serverHost() const;
 
+    // Albums currently in the rotation, for the album search.
+    QList<SearchEntry> searchEntries() const;
+    bool lookupEntry(const QString &albumId, SearchEntry &out) const;
+    QString upNext() const { return m_upNext; }
+
 public slots:
     void togglePlay();
     void play();
@@ -57,6 +62,9 @@ public slots:
     void syncLibrary();
     void startNewRound();
     void saveState();
+    void playAlbumNow(const QString &albumId);
+    void playAlbumNext(const QString &albumId);
+    void clearUpNext();
 
 signals:
     void albumChanged();
@@ -69,6 +77,7 @@ signals:
     void deckChanged();
     void statusChanged(const QString &text, bool ok);
     void needsConfiguration();
+    void upNextChanged();
 
 private:
     void rebuildDeck();
@@ -111,6 +120,8 @@ private:
 
     QImage m_cover;
     QString m_coverPath;
+    QString m_upNext;             // album chosen with "Play next"
+    QString m_loadingId;          // album being loaded right now
 
     bool m_loading = false;
     bool m_syncing = false;

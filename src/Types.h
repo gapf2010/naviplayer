@@ -83,6 +83,16 @@ struct AlbumRef {
     QString id;
     QString name;
     QString artist;
+    int year = 0;
+};
+
+// An album in the rotation, as shown by the album search.
+struct SearchEntry {
+    QString id;
+    QString name;
+    QString artist;
+    int year = 0;
+    bool local = false;
 };
 
 struct ApiError {

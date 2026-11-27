@@ -19,6 +19,7 @@ public:
     void setTrayAvailable(bool available) { m_trayAvailable = available; }
     void showAndRaise();
     void toggleVisible();
+    void openSearch();
 
 signals:
     void settingsRequested();
@@ -40,6 +41,7 @@ private:
     void onCover(const QImage &img);
     void onStatus(const QString &text, bool ok);
     void onDeckChanged();
+    void onUpNextChanged();
     static QString formatTime(qint64 ms);
 
     Controller *m_c;
@@ -48,6 +50,9 @@ private:
     QLabel *m_artist = nullptr;
     QLabel *m_meta = nullptr;
     QLabel *m_round = nullptr;
+    QLabel *m_upNext = nullptr;
+    QAction *m_clearUpNextAct = nullptr;
+    QToolButton *m_searchBtn = nullptr;
     QTreeWidget *m_tracks = nullptr;
     QLabel *m_elapsed = nullptr;
     QLabel *m_total = nullptr;
@@ -67,4 +72,5 @@ private:
     bool m_seeking = false;
     bool m_trayAvailable = false;
     bool m_quitting = false;
+    bool m_searchOpen = false;
 };

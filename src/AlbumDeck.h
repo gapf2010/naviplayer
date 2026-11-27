@@ -18,6 +18,11 @@ public:
     QString draw();
     // Puts an album back on top (used when loading it failed for network reasons).
     void undoDraw(const QString &id);
+    // Takes a chosen album out of this round (it counts as played).
+    void take(const QString &id);
+    // Puts an album that wasn't finished back at a random place among this round's
+    // unplayed albums (it no longer counts as played).
+    void putBack(const QString &id);
     void startNewRound();
 
     bool isEmpty() const { return m_all.isEmpty(); }

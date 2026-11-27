@@ -20,6 +20,7 @@ signals:
     void toggleWindowRequested();
     void showWindowRequested();
     void settingsRequested();
+    void searchRequested();
     void quitRequested();
 
 private:

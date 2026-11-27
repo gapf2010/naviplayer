@@ -33,6 +33,8 @@ qt_add_executable(naviplayer WIN32
     src/MainWindow.h src/MainWindow.cpp
     src/TrayIcon.h src/TrayIcon.cpp
     src/SettingsDialog.h src/SettingsDialog.cpp
+    src/SearchDialog.h src/SearchDialog.cpp
+    src/TextUtil.h
     src/Theme.h src/Theme.cpp
     src/Icons.h src/Icons.cpp
 )

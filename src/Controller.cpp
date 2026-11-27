@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -88,7 +89,9 @@ void Controller::start()
 
     PlaybackState st;
     StateStore::load(m_deck, st);
+    m_upNext = st.upNext;
     emit deckChanged();
+    emit upNextChanged();
 
     // Show the album we were on straight away, even before the server answers.
     if (st.album.isValid() && !st.album.songs.isEmpty()) {
@@ -269,6 +272,118 @@ void Controller::rebuildDeck()
     }
 }
 
+// ---------------------------------------------------------------- album search
+
+bool Controller::lookupEntry(const QString &albumId, SearchEntry &out) const
+{
+    out = SearchEntry();
+    out.id = albumId;
+    if (albumId.startsWith(QLatin1String("local:"))) {
+        const Album a = m_local->album(albumId);
+        if (!a.isValid())
+            return false;
+        out.name = a.name;
+        out.artist = a.artist;
+        out.year = a.year;
+        out.local = true;
+        return true;
+    }
+    for (const AlbumRef &r : m_naviAlbums) {
+        if (r.id == albumId) {
+            out.name = r.name;
+            out.artist = r.artist;
+            out.year = r.year;
+            return true;
+        }
+    }
+    return false;
+}
+
+QList<SearchEntry> Controller::searchEntries() const
+{
+    // The rotation's albums: they already follow the source and "in both places" settings.
+    QHash<QString, int> navi;
+    for (int i = 0; i < m_naviAlbums.size(); ++i)
+        navi.insert(m_naviAlbums.at(i).id, i);
+
+    QList<SearchEntry> out;
+    const QStringList ids = m_deck.allIds();
+    out.reserve(ids.size());
+    for (const QString &id : ids) {
+        SearchEntry e;
+        e.id = id;
+        if (id.startsWith(QLatin1String("local:"))) {
+            const Album a = m_local->album(id);
+            if (!a.isValid())
+                continue;
+            e.name = a.name;
+            e.artist = a.artist;
+            e.year = a.year;
+            e.local = true;
+        } else {
+            const auto it = navi.constFind(id);
+            if (it == navi.cend())
+                continue; // Navidrome album list not read yet
+            const AlbumRef &r = m_naviAlbums.at(it.value());
+            e.name = r.name;
+            e.artist = r.artist;
+            e.year = r.year;
+        }
+        out.append(e);
+    }
+    return out;
+}
+
+void Controller::playAlbumNow(const QString &albumId)
+{
+    if (albumId.isEmpty())
+        return;
+    if (m_upNext == albumId)
+        clearUpNext();
+    if (m_album.isValid() && m_album.id == albumId && !m_loading) {
+        playTrackAt(0); // already the current album: start it over
+        return;
+    }
+
+    // The album being interrupted (or still loading) wasn't finished, so it
+    // doesn't count as played: it goes back among this round's albums.
+    if (m_loading && !m_loadingId.isEmpty())
+        m_deck.putBack(m_loadingId);
+    else if (m_album.isValid())
+        m_deck.putBack(m_album.id);
+
+    m_deck.take(albumId);
+    emit deckChanged();
+    cancelPendingLoad();
+    m_trackErrors = 0;
+    loadAlbumById(albumId, 0, 0, true, false);
+}
+
+void Controller::playAlbumNext(const QString &albumId)
+{
+    if (albumId.isEmpty())
+        return;
+    if (m_album.isValid() && m_album.id == albumId) {
+        emit statusChanged(tr("That album is already playing"), true);
+        return;
+    }
+    m_upNext = albumId;
+    emit upNextChanged();
+    saveState();
+    SearchEntry e;
+    if (lookupEntry(albumId, e))
+        emit statusChanged(tr("Up next: %1").arg(e.name), true);
+}
+
+void Controller::clearUpNext()
+{
+    if (m_upNext.isEmpty())
+        return;
+    m_upNext.clear();
+    emit upNextChanged();
+    saveState();
+}
+
 void Controller::startNewRound()
 {
     m_deck.startNewRound();
@@ -296,6 +411,7 @@ void Controller::loadNavidromeCache()
         r.id = o.value("id").toString();
         r.name = o.value("name").toString();
         r.artist = o.value("artist").toString();
+        r.year = o.value("year").toInt();
         if (!r.id.isEmpty())
             m_naviAlbums.append(r);
     }
@@ -306,7 +422,7 @@ void Controller::saveNavidromeCache() const
 {
     QJsonArray arr;
     for (const AlbumRef &r : m_naviAlbums)
-        arr.append(QJsonObject{{"id", r.id}, {"name", r.name}, {"artist", r.artist}});
+        arr.append(QJsonObject{{"id", r.id}, {"name", r.name}, {"artist", r.artist}, {"year", r.year}});
     QSaveFile f(navidromeCachePath());
     if (!f.open(QIODevice::WriteOnly))
         return;
@@ -323,6 +439,16 @@ void Controller::nextAlbum()
 
 void Controller::nextAlbumInternal(bool autoplay)
 {
+    if (!m_upNext.isEmpty()) {
+        // An album chosen with "Play next" goes before the random ones.
+        const QString id = m_upNext;
+        m_upNext.clear();
+        emit upNextChanged();
+        m_deck.take(id);
+        emit deckChanged();
+        loadAlbumById(id, 0, 0, autoplay, false);
+        return;
+    }
     if (m_deck.isEmpty()) {
         if (!hasAnySource()) {
             emit statusChanged(tr("No music yet. Open Settings to add a music folder or your Navidrome server."), false);
@@ -348,6 +474,7 @@ void Controller::loadAlbumById(const QString &id, int track, qint64 posMs, bool 
     const quint64 token = ++m_loadToken;
     ++m_retryGen;
     m_loading = true;
+    m_loadingId = id;
     m_wantPlay = autoplay;
     emit playingChanged(m_wantPlay);
     emit statusChanged(tr("Loading album…"), true);
@@ -358,6 +485,7 @@ void Controller::loadAlbumById(const QString &id, int track, qint64 posMs, bool 
             if (token != m_loadToken)
                 return;
             m_loading = false;
+            m_loadingId.clear();
             const Album a = m_local->album(id);
             if (a.isValid() && !a.songs.isEmpty())
                 albumLoaded(a, track, posMs);
@@ -371,6 +499,7 @@ void Controller::loadAlbumById(const QString &id, int track, qint64 posMs, bool 
         if (token != m_loadToken)
             return; // the user has moved on
         m_loading = false;
+        m_loadingId.clear();
 
         if (e.ok() && !a.songs.isEmpty()) {
             albumLoaded(a, track, posMs);
@@ -652,6 +781,7 @@ void Controller::cancelPendingLoad()
 {
     ++m_loadToken;
     m_loading = false;
+    m_loadingId.clear();
 }
 
 void Controller::applyPendingSeek()
@@ -778,5 +908,6 @@ void Controller::saveState()
     st.trackIndex = qMax(0, m_track);
     st.positionMs = position();
     st.wasPlaying = m_wantPlay;
+    st.upNext = m_upNext;
     StateStore::save(m_deck, st);
 }

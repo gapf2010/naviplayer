@@ -31,6 +31,7 @@ bool load(AlbumDeck &deck, PlaybackState &state)
     state.trackIndex = cur.value("trackIndex").toInt();
     state.positionMs = cur.value("positionMs").toInteger();
     state.wasPlaying = root.value("wasPlaying").toBool();
+    state.upNext = root.value("upNext").toString();
     return true;
 }
 
@@ -42,7 +43,8 @@ bool save(const AlbumDeck &deck, const PlaybackState &state)
     QJsonObject root{{"version", 1},
                      {"deck", deck.toJson()},
                      {"current", cur},
-                     {"wasPlaying", state.wasPlaying}};
+                     {"wasPlaying", state.wasPlaying},
+                     {"upNext", state.upNext}};
 
     QSaveFile f(filePath());
     if (!f.open(QIODevice::WriteOnly))

@@ -32,6 +32,8 @@ TrayIcon::TrayIcon(Controller *controller, QObject *parent)
 
     QAction *showWindow = m_menu->addAction(tr("Show window"));
     connect(showWindow, &QAction::triggered, this, &TrayIcon::showWindowRequested);
+    QAction *find = m_menu->addAction(tr("Find album…"));
+    connect(find, &QAction::triggered, this, &TrayIcon::searchRequested);
     QAction *settings = m_menu->addAction(tr("Settings…"));
     connect(settings, &QAction::triggered, this, &TrayIcon::settingsRequested);
     m_menu->addSeparator();

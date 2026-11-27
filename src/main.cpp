@@ -87,6 +87,7 @@ int main(int argc, char *argv[])
         QObject::connect(tray, &TrayIcon::toggleWindowRequested, &window, &MainWindow::toggleVisible);
         QObject::connect(tray, &TrayIcon::showWindowRequested, &window, showWindow);
         QObject::connect(tray, &TrayIcon::settingsRequested, &window, openSettings);
+        QObject::connect(tray, &TrayIcon::searchRequested, &window, &MainWindow::openSearch);
         QObject::connect(tray, &TrayIcon::quitRequested, &window, quit);
         tray->show();
     }

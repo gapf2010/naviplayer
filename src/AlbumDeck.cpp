@@ -67,6 +67,20 @@ void AlbumDeck::undoDraw(const QString &id)
         m_remaining.prepend(id);
 }
 
+void AlbumDeck::take(const QString &id)
+{
+    m_remaining.removeAll(id);
+    m_last = id;
+}
+
+void AlbumDeck::putBack(const QString &id)
+{
+    if (id.isEmpty() || !m_all.contains(id) || m_remaining.contains(id))
+        return;
+    const int pos = int(QRandomGenerator::global()->bounded(qint64(m_remaining.size()) + 1));
+    m_remaining.insert(pos, id);
+}
+
 QJsonObject AlbumDeck::toJson() const
 {
     return QJsonObject{{"all", QJsonArray::fromStringList(m_all)},

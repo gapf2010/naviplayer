@@ -2,6 +2,7 @@
 
 #include "AppSettings.h"
 #include "Controller.h"
+#include "SearchDialog.h"
 
 #include <QAction>
 #include <QApplication>
@@ -50,6 +51,7 @@ MainWindow::MainWindow(Controller *controller, QWidget *parent)
     connect(m_c, &Controller::coverChanged, this, &MainWindow::onCover);
     connect(m_c, &Controller::statusChanged, this, &MainWindow::onStatus);
     connect(m_c, &Controller::deckChanged, this, &MainWindow::onDeckChanged);
+    connect(m_c, &Controller::upNextChanged, this, &MainWindow::onUpNextChanged);
     connect(m_c, &Controller::volumeChanged, this, [this](float v) {
         const QSignalBlocker block(m_volume);
         m_volume->setValue(qRound(v * 100));
@@ -61,6 +63,7 @@ MainWindow::MainWindow(Controller *controller, QWidget *parent)
     onAlbumChanged();
     onPlayingChanged(m_c->isPlaying());
     onDeckChanged();
+    onUpNextChanged();
     {
         const QSignalBlocker block(m_volume);
         m_volume->setValue(qRound(m_c->volume() * 100));
@@ -86,6 +89,14 @@ void MainWindow::buildUi()
     QAction *nextAlbumAct = menu->addAction(tr("Next album"));
     nextAlbumAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Right));
     connect(nextAlbumAct, &QAction::triggered, m_c, &Controller::nextAlbum);
+
+    menu->addSeparator();
+    QAction *findAct = menu->addAction(tr("Find album…"));
+    findAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_F));
+    connect(findAct, &QAction::triggered, this, &MainWindow::openSearch);
+
+    m_clearUpNextAct = menu->addAction(tr("Cancel “Up next”"));
+    connect(m_clearUpNextAct, &QAction::triggered, m_c, &Controller::clearUpNext);
 
     menu->addSeparator();
     QAction *settingsAct = menu->addAction(tr("Settings…"));
@@ -131,6 +142,9 @@ void MainWindow::buildUi()
     m_meta->setForegroundRole(QPalette::PlaceholderText);
     m_round = new QLabel;
     m_round->setForegroundRole(QPalette::PlaceholderText);
+    m_upNext = new QLabel;
+    m_upNext->setWordWrap(true);
+    m_upNext->setFixedWidth(kCover);
 
     left->addWidget(m_cover);
     left->addSpacing(8);
@@ -139,6 +153,7 @@ void MainWindow::buildUi()
     left->addWidget(m_meta);
     left->addSpacing(6);
     left->addWidget(m_round);
+    left->addWidget(m_upNext);
     left->addStretch(1);
 
     // ---- track list
@@ -168,7 +183,18 @@ void MainWindow::buildUi()
         m_c->playTrackAt(m_tracks->indexOfTopLevelItem(item));
     });
 
-    right->addWidget(tracksLabel);
+    m_searchBtn = new QToolButton;
+    m_searchBtn->setText(tr("Find album…"));
+    m_searchBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_searchBtn->setAutoRaise(true);
+    m_searchBtn->setToolTip(tr("Find an album and play it (Ctrl+F)"));
+    m_searchBtn->setFocusPolicy(Qt::NoFocus);
+    connect(m_searchBtn, &QToolButton::clicked, this, &MainWindow::openSearch);
+    auto *tracksHeader = new QHBoxLayout;
+    tracksHeader->addWidget(tracksLabel);
+    tracksHeader->addStretch(1);
+    tracksHeader->addWidget(m_searchBtn);
+    right->addLayout(tracksHeader);
     right->addWidget(m_tracks, 1);
 
     top->addLayout(left);
@@ -282,6 +308,7 @@ void MainWindow::buildUi()
 void MainWindow::updateIcons()
 {
     m_prevBtn->setIcon(themed(this, "media-skip-backward", QStyle::SP_MediaSkipBackward));
+    m_searchBtn->setIcon(themed(this, "edit-find", QStyle::SP_FileDialogContentsView));
     m_nextBtn->setIcon(themed(this, "media-skip-forward", QStyle::SP_MediaSkipForward));
     m_nextAlbumBtn->setIcon(themed(this, "media-seek-forward", QStyle::SP_MediaSeekForward));
     const QIcon volIcon = themed(this, "audio-volume-medium", QStyle::SP_MediaVolume);
@@ -315,6 +342,33 @@ void MainWindow::toggleVisible()
         hide();
     else
         showAndRaise();
+}
+
+void MainWindow::openSearch()
+{
+    if (m_searchOpen)
+        return;
+    m_searchOpen = true;
+    showAndRaise();
+    SearchDialog dlg(m_c, this);
+    dlg.exec();
+    m_searchOpen = false;
+}
+
+void MainWindow::onUpNextChanged()
+{
+    const QString id = m_c->upNext();
+    SearchEntry e;
+    if (id.isEmpty() || !m_c->lookupEntry(id, e)) {
+        m_upNext->clear();
+        m_upNext->hide();
+        m_clearUpNextAct->setEnabled(false);
+        return;
+    }
+    const QString text = e.artist.isEmpty() ? e.name : tr("%1 — %2").arg(e.name, e.artist);
+    m_upNext->setText(tr("Up next: %1").arg(text));
+    m_upNext->show();
+    m_clearUpNextAct->setEnabled(true);
 }
 
 void MainWindow::requestQuit()
